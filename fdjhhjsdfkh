@@ -1,0 +1,784 @@
+-- MM2 DEF1X - ИСПРАВЛЕННЫЙ СКРИПТ
+-- Gun ESP + Auto Candy + Все функции работают
+
+local Players=game:GetService("Players")
+local RunService=game:GetService("RunService")
+local UserInputService=game:GetService("UserInputService")
+local LocalPlayer=Players.LocalPlayer
+local PlayerGui=LocalPlayer:WaitForChild("PlayerGui")
+local Workspace=game:GetService("Workspace")
+
+local flying,noclipEnabled,espEnabled=false,false,false
+local flySpeed,autoCandyEnabled=60,false
+
+local highlights,flyConnection,noclipConnection,bodyGyro,bodyVelocity,rotateConnection={},nil,nil,nil,nil,nil
+local rotationSpeed=math.rad(720)
+local collectedCandies={}
+local gunHighlights={}
+
+local roleColors={
+    Murderer=Color3.fromRGB(255,0,0),
+    Sheriff=Color3.fromRGB(0,100,255),
+    Innocent=Color3.fromRGB(0,255,0)
+}
+
+local function safeDestroy(obj)if obj and obj.Destroy then pcall(function()obj:Destroy()end)end end
+
+local function findLobbyPosition()
+    for _,obj in pairs(Workspace:GetChildren())do
+        if obj:IsA("Model")and(obj.Name:find("Lobby")or obj.Name:find("Safe"))then
+            for _,part in pairs(obj:GetDescendants())do
+                if part:IsA("BasePart")and part.Name:find("Spawn")then
+                    return part.Position+Vector3.new(0,5,0)
+                end
+            end
+        end
+    end
+    return Vector3.new(0,100,0)
+end
+
+local function getPlayerRole(player)
+    if not player or not player.Character then return"Innocent"end
+    local char=player.Character
+    for _,item in pairs(char:GetChildren())do
+        if item:IsA("Tool")then
+            local itemName=item.Name:lower()
+            if itemName=="knife"or itemName:find("knife")then return"Murderer"
+            elseif itemName=="gun"or itemName:find("gun")or itemName=="revolver"then return"Sheriff"end
+        end
+    end
+    if player:FindFirstChild("Backpack")then
+        for _,item in pairs(player.Backpack:GetChildren())do
+            if item:IsA("Tool")then
+                local itemName=item.Name:lower()
+                if itemName=="knife"or itemName:find("knife")then return"Murderer"
+                elseif itemName=="gun"or itemName:find("gun")or itemName=="revolver"then return"Sheriff"end
+            end
+        end
+    end
+    return"Innocent"
+end
+
+local function updateESP()
+    for char,hl in pairs(highlights)do
+        if not char or not char.Parent then safeDestroy(hl)highlights[char]=nil end
+    end
+    if not espEnabled then
+        for _,hl in pairs(highlights)do safeDestroy(hl)end
+        highlights={}
+        return
+    end
+    for _,p in pairs(Players:GetPlayers())do
+        if p~=LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart")then
+            local char=p.Character
+            local role=getPlayerRole(p)
+            local col=roleColors[role]or Color3.new(1,1,1)
+            if highlights[char]and highlights[char].Parent then
+                highlights[char].FillColor=col
+                highlights[char].OutlineColor=col
+            else
+                local hl=Instance.new("Highlight")
+                hl.Parent=char
+                hl.Adornee=char
+                hl.FillColor=col
+                hl.OutlineColor=col
+                hl.FillTransparency=0.5
+                hl.OutlineTransparency=0
+                highlights[char]=hl
+            end
+        end
+    end
+end
+
+-- GUN ESP - ПОДСВЕЧИВАЕТ УПАВШИЙ ПИСТОЛЕТ ЖЕЛТЫМ (ИСПРАВЛЕН!)
+local function updateGunESP()
+    for gun,hl in pairs(gunHighlights)do
+        if not gun or not gun.Parent then
+            safeDestroy(hl)
+            gunHighlights[gun]=nil
+        end
+    end
+    
+    if not espEnabled then
+        for _,hl in pairs(gunHighlights)do safeDestroy(hl)end
+        gunHighlights={}
+        return
+    end
+    
+    -- Ищем упавший пистолет в Workspace
+    for _,obj in pairs(Workspace:GetChildren())do
+        if obj:IsA("Tool")and(obj.Name=="Gun"or obj.Name=="Revolver"or obj.Name:lower():find("gun"))then
+            if not gunHighlights[obj]or not gunHighlights[obj].Parent then
+                local hl=Instance.new("Highlight")
+                hl.Parent=obj
+                hl.Adornee=obj
+                hl.FillColor=Color3.fromRGB(255,255,0)
+                hl.OutlineColor=Color3.fromRGB(255,215,0)
+                hl.FillTransparency=0.3
+                hl.OutlineTransparency=0
+                gunHighlights[obj]=hl
+            end
+        end
+    end
+    
+    -- Проверяем в Camera
+    local cam=workspace.CurrentCamera
+    if cam then
+        for _,obj in pairs(cam:GetChildren())do
+            if obj:IsA("Tool")and(obj.Name=="Gun"or obj.Name=="Revolver"or obj.Name:lower():find("gun"))then
+                if not gunHighlights[obj]or not gunHighlights[obj].Parent then
+                    local hl=Instance.new("Highlight")
+                    hl.Parent=obj
+                    hl.Adornee=obj
+                    hl.FillColor=Color3.fromRGB(255,255,0)
+                    hl.OutlineColor=Color3.fromRGB(255,215,0)
+                    hl.FillTransparency=0.3
+                    hl.OutlineTransparency=0
+                    gunHighlights[obj]=hl
+                end
+            end
+        end
+    end
+end
+
+local function isCandyObject(obj)
+    if not obj or not obj.Parent then return false end
+    if obj.Name=="Coin_Server"then return true end
+    return false
+end
+
+local function isRoundActive()
+    for _,p in pairs(Players:GetPlayers())do
+        local role=getPlayerRole(p)
+        if role=="Murderer"or role=="Sheriff"then
+            return true
+        end
+    end
+    return false
+end
+
+local function countCandiesInBackpack()
+    local count=0
+    if LocalPlayer.Backpack then
+        for _,item in pairs(LocalPlayer.Backpack:GetChildren())do
+            if isCandyObject(item)then count=count+1 end
+        end
+    end
+    local char=LocalPlayer.Character
+    if char then
+        for _,item in pairs(char:GetChildren())do
+            if isCandyObject(item)then count=count+1 end
+        end
+    end
+    return count
+end
+
+local candyCache={}
+local lastCacheUpdate=0
+
+local function updateCandyCache(playerPosition)
+    local now=tick()
+    if now-lastCacheUpdate<0.5 then return end
+    lastCacheUpdate=now
+    
+    candyCache={}
+    
+    if not playerPosition then return end
+    
+    for _,obj in pairs(Workspace:GetDescendants())do
+        if obj.Name=="Coin_Server" and obj:IsA("BasePart")then
+            local dist=(playerPosition-obj.Position).Magnitude
+            if dist<=100 then
+                table.insert(candyCache,obj)
+            end
+        end
+    end
+end
+
+local function findClosestCandy(position)
+    updateCandyCache(position)
+    
+    local closest=nil
+    local minDist=math.huge
+    
+    for _,obj in pairs(candyCache)do
+        if obj and obj.Parent and not collectedCandies[obj]then
+            local dist=(position-obj.Position).Magnitude
+            if dist<minDist and dist<=100 then
+                minDist=dist
+                closest=obj
+            end
+        end
+    end
+    
+    return closest,minDist
+end
+
+local function checkIfCoin_ServerExists(playerPosition)
+    updateCandyCache(playerPosition)
+    return #candyCache>0
+end
+
+local autoCandyLoop=nil
+local candyBodyVel,candyBodyGyro=nil,nil
+
+local function autoCandyFarmLoop()
+    print("🍬 Auto Candy запущен!")
+    
+    local waitingForRound=true
+    local collecting=false
+    local afkMode=false
+    
+    while autoCandyEnabled do
+        local char=LocalPlayer.Character
+        if not char then task.wait(0.5)continue end
+        
+        local hrp=char:FindFirstChild("HumanoidRootPart")
+        if not hrp then task.wait(0.5)continue end
+        
+        local humanoid=char:FindFirstChildOfClass("Humanoid")
+        if not humanoid or humanoid.Health<=0 then
+            collecting=false
+            waitingForRound=true
+            afkMode=false
+            safeDestroy(candyBodyVel)
+            safeDestroy(candyBodyGyro)
+            candyBodyVel,candyBodyGyro=nil,nil
+            task.wait(1)
+            continue
+        end
+        
+        local candyCount=countCandiesInBackpack()
+        
+        if candyCount>=40 then
+            if not afkMode then
+                print("🎒 40 КОНФЕТ! АФК РЕЖИМ")
+                afkMode=true
+                collecting=false
+                safeDestroy(candyBodyVel)
+                safeDestroy(candyBodyGyro)
+                candyBodyVel,candyBodyGyro=nil,nil
+                humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+            end
+            task.wait(1)
+            continue
+        else
+            afkMode=false
+        end
+        
+        local roundStarted=isRoundActive()
+        
+        if not roundStarted then
+            if collecting then
+                print("⏸️ Выбор ролей - остановка")
+                collecting=false
+                safeDestroy(candyBodyVel)
+                safeDestroy(candyBodyGyro)
+                candyBodyVel,candyBodyGyro=nil,nil
+                humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+            end
+            waitingForRound=true
+            task.wait(1)
+            continue
+        end
+        
+        local coinsExist=checkIfCoin_ServerExists(hrp.Position)
+        
+        if coinsExist and waitingForRound then
+            print("✅ Роли выбраны! Начинаю собирать...")
+            waitingForRound=false
+            collecting=true
+            collectedCandies={}
+        end
+        
+        if not coinsExist and collecting then
+            print("⏳ Конфеты закончились")
+            collecting=false
+            waitingForRound=true
+            collectedCandies={}
+            candyCache={}
+            safeDestroy(candyBodyVel)
+            safeDestroy(candyBodyGyro)
+            candyBodyVel,candyBodyGyro=nil,nil
+            humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+            task.wait(2)
+            continue
+        end
+        
+        if collecting and coinsExist and roundStarted then
+            local closestCandy,distance=findClosestCandy(hrp.Position)
+            
+            if closestCandy then
+                if not candyBodyVel or not candyBodyVel.Parent then
+                    candyBodyVel=Instance.new("BodyVelocity")
+                    candyBodyVel.Parent=hrp
+                    candyBodyVel.MaxForce=Vector3.new(2e4,2e4,2e4)
+                end
+                
+                if not candyBodyGyro or not candyBodyGyro.Parent then
+                    candyBodyGyro=Instance.new("BodyGyro")
+                    candyBodyGyro.Parent=hrp
+                    candyBodyGyro.MaxTorque=Vector3.new(2e4,2e4,2e4)
+                    candyBodyGyro.P=1500
+                    candyBodyGyro.D=200
+                end
+                
+                local targetPos=closestCandy.Position
+                local currentDist=(hrp.Position-targetPos).Magnitude
+                
+                if currentDist<5 then
+                    if firetouchinterest then
+                        pcall(function()
+                            firetouchinterest(hrp,closestCandy,0)
+                            task.wait(0.05)
+                            firetouchinterest(hrp,closestCandy,1)
+                        end)
+                    end
+                    collectedCandies[closestCandy]=true
+                    task.delay(3,function()collectedCandies[closestCandy]=nil end)
+                    task.wait(0.1)
+                else
+                    local direction=(targetPos-hrp.Position).Unit
+                    candyBodyVel.Velocity=direction*20
+                    candyBodyGyro.CFrame=CFrame.new(hrp.Position,targetPos)
+                end
+                humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+            else
+                humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+                safeDestroy(candyBodyVel)
+                safeDestroy(candyBodyGyro)
+                candyBodyVel,candyBodyGyro=nil,nil
+                task.wait(0.5)
+            end
+        end
+        task.wait(0.1)
+    end
+    
+    humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+    safeDestroy(candyBodyVel)
+    safeDestroy(candyBodyGyro)
+    candyBodyVel,candyBodyGyro=nil,nil
+end
+
+local function startAutoCandyFarm()
+    if autoCandyEnabled then return end
+    autoCandyEnabled=true
+    collectedCandies={}
+    candyCache={}
+    print("🍬 Auto Candy ON!")
+    autoCandyLoop=task.spawn(autoCandyFarmLoop)
+end
+
+local function stopAutoCandyFarm()
+    autoCandyEnabled=false
+    safeDestroy(candyBodyVel)
+    safeDestroy(candyBodyGyro)
+    candyBodyVel,candyBodyGyro=nil,nil
+    local char=LocalPlayer.Character
+    if char then
+        local humanoid=char:FindFirstChildOfClass("Humanoid")
+        if humanoid then humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)end
+    end
+    print("❌ Auto Candy OFF")
+end
+
+local function monitorPlayerTools(player)
+    if player==LocalPlayer then return end
+    player.CharacterAdded:Connect(function(char)
+        task.wait(0.5)
+        char.ChildAdded:Connect(function(child)
+            if child:IsA("Tool")then task.wait(0.1)if espEnabled then updateESP()end end
+        end)
+    end)
+end
+
+local function createGui()
+    local existingGui=PlayerGui:FindFirstChild("Def1x")
+    if existingGui then existingGui:Destroy()end
+    local screenGui=Instance.new("ScreenGui",PlayerGui)
+    screenGui.Name="Def1x"
+    screenGui.ResetOnSpawn=false
+    local frame=Instance.new("Frame",screenGui)
+    frame.Size=UDim2.new(0,500,0,750)
+    frame.Position=UDim2.new(0.5,-250,0.5,-375)
+    frame.BackgroundColor3=Color3.fromRGB(20,24,49)
+    frame.Active,frame.Draggable=true,true
+    frame.ClipsDescendants=true
+    Instance.new("UICorner",frame).CornerRadius=UDim.new(0,12)
+    
+    local function createButton(txt,x,y)
+        local btn=Instance.new("TextButton",frame)
+        btn.Size=UDim2.new(0,220,0,52)
+        btn.Position=UDim2.new(0,x,0,y)
+        btn.BackgroundColor3=Color3.fromRGB(0,120,255)
+        btn.TextColor3=Color3.new(1,1,1)
+        btn.Font=Enum.Font.GothamBold
+        btn.TextSize=22
+        btn.Text=txt
+        Instance.new("UICorner",btn).CornerRadius=UDim.new(0,10)
+        return btn
+    end
+    
+    local titleLabel=Instance.new("TextLabel",frame)
+    titleLabel.Size=UDim2.new(1,-100,0,40)
+    titleLabel.BackgroundTransparency=1
+    titleLabel.TextColor3=Color3.new(1,1,1)
+    titleLabel.Font=Enum.Font.GothamBold
+    titleLabel.TextSize=28
+    titleLabel.Text="Def1x Pro"
+    
+    local minimizeBtn=Instance.new("TextButton",frame)
+    minimizeBtn.Size=UDim2.new(0,40,0,40)
+    minimizeBtn.Position=UDim2.new(1,-100,0,5)
+    minimizeBtn.BackgroundColor3=Color3.fromRGB(255,165,0)
+    minimizeBtn.Text="-"
+    minimizeBtn.TextColor3=Color3.new(1,1,1)
+    minimizeBtn.Font=Enum.Font.GothamBold
+    minimizeBtn.TextSize=28
+    Instance.new("UICorner",minimizeBtn).CornerRadius=UDim.new(0,8)
+    
+    local closeBtn=Instance.new("TextButton",frame)
+    closeBtn.Size=UDim2.new(0,40,0,40)
+    closeBtn.Position=UDim2.new(1,-50,0,5)
+    closeBtn.BackgroundColor3=Color3.fromRGB(180,0,0)
+    closeBtn.Text="X"
+    closeBtn.TextColor3=Color3.new(1,1,1)
+    closeBtn.Font=Enum.Font.GothamBold
+    closeBtn.TextSize=24
+    Instance.new("UICorner",closeBtn).CornerRadius=UDim.new(0,8)
+    closeBtn.MouseButton1Click:Connect(function()
+        screenGui:Destroy()
+        if rotateConnection then rotateConnection:Disconnect()end
+    end)
+
+    local buttonSpacingY=98
+    local espBtn=createButton("ESP: OFF",20,60)
+    local flyBtn=createButton("Fly: OFF",260,60)
+    local noclipBtn=createButton("Noclip: OFF",20,60+buttonSpacingY)
+    local tpBtn=createButton("Teleport",260,60+buttonSpacingY)
+    local stopSpinBtn=createButton("Stop Spin",20,60+buttonSpacingY*2)
+    local spinBtn=createButton("Spin Around",260,60+buttonSpacingY*2)
+    local killAllBtn=createButton("Kill All: OFF",20,60+buttonSpacingY*3)
+    local autoCandyBtn=createButton("Auto Candy: OFF",260,60+buttonSpacingY*3)
+
+    local isMinimized=false
+    local originalSize=frame.Size
+    local minimizedSize=UDim2.new(0,500,0,50)
+    
+    minimizeBtn.MouseButton1Click:Connect(function()
+        isMinimized=not isMinimized
+        if isMinimized then
+            frame:TweenSize(minimizedSize,Enum.EasingDirection.Out,Enum.EasingStyle.Quad,0.3,true)
+            minimizeBtn.Text="+"
+            for _,btn in pairs({espBtn,flyBtn,noclipBtn,tpBtn,stopSpinBtn,spinBtn,killAllBtn,autoCandyBtn})do
+                btn.Visible=false
+            end
+        else
+            frame:TweenSize(originalSize,Enum.EasingDirection.Out,Enum.EasingStyle.Quad,0.3,true)
+            minimizeBtn.Text="-"
+            for _,btn in pairs({espBtn,flyBtn,noclipBtn,tpBtn,stopSpinBtn,spinBtn,killAllBtn,autoCandyBtn})do
+                btn.Visible=true
+            end
+        end
+    end)
+
+    autoCandyBtn.MouseButton1Click:Connect(function()
+        if autoCandyEnabled then
+            stopAutoCandyFarm()
+            autoCandyBtn.Text="Auto Candy: OFF"
+            autoCandyBtn.BackgroundColor3=Color3.fromRGB(0,120,255)
+        else
+            startAutoCandyFarm()
+            autoCandyBtn.Text="Auto Candy: ON"
+            autoCandyBtn.BackgroundColor3=Color3.fromRGB(255,105,180)
+        end
+    end)
+
+    local killAllEnabled=false
+    killAllBtn.MouseButton1Click:Connect(function()
+        killAllEnabled=not killAllEnabled
+        if killAllEnabled then
+            killAllBtn.Text="Kill All: ON"
+            killAllBtn.BackgroundColor3=Color3.fromRGB(255,0,0)
+            task.spawn(function()
+                while killAllEnabled do
+                    local char=LocalPlayer.Character
+                    if not char then task.wait(1)continue end
+                    local hrp=char:FindFirstChild("HumanoidRootPart")
+                    if not hrp then task.wait(1)continue end
+                    local knife=char:FindFirstChild("Knife")
+                    if not knife and LocalPlayer.Backpack then knife=LocalPlayer.Backpack:FindFirstChild("Knife")end
+                    if not knife then task.wait(2)continue end
+                    if knife.Parent==LocalPlayer.Backpack then
+                        local humanoid=char:FindFirstChildOfClass("Humanoid")
+                        if humanoid then humanoid:EquipTool(knife)task.wait(0.5)end
+                    end
+                    local targetFound=false
+                    for _,player in pairs(Players:GetPlayers())do
+                        if not killAllEnabled then break end
+                        if player~=LocalPlayer and player.Character then
+                            local targetHRP=player.Character:FindFirstChild("HumanoidRootPart")
+                            local targetHum=player.Character:FindFirstChildOfClass("Humanoid")
+                            if targetHRP and targetHum and targetHum.Health>0 then
+                                targetFound=true
+                                local startTime=tick()
+                                while killAllEnabled and(tick()-startTime)<0.5 do
+                                    if not targetHRP.Parent or not targetHum or targetHum.Health<=0 then break end
+                                    hrp.CFrame=targetHRP.CFrame*CFrame.new(0,0,2)
+                                    if knife and knife.Parent==char then knife:Activate()end
+                                    task.wait(0.05)
+                                end
+                                task.wait(0.1)
+                            end
+                        end
+                    end
+                    if not targetFound then task.wait(1)end
+                end
+            end)
+        else
+            killAllBtn.Text="Kill All: OFF"
+            killAllBtn.BackgroundColor3=Color3.fromRGB(0,120,255)
+        end
+    end)
+
+    espBtn.MouseButton1Click:Connect(function()
+        espEnabled=not espEnabled
+        espBtn.Text=espEnabled and"ESP: ON"or"ESP: OFF"
+        updateESP()
+    end)
+
+    flyBtn.MouseButton1Click:Connect(function()
+        local char=LocalPlayer.Character
+        if not char then return end
+        local hrp=char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        if flying then
+            flying=false
+            flyBtn.Text="Fly: OFF"
+            if flyConnection then flyConnection:Disconnect()flyConnection=nil end
+            safeDestroy(bodyGyro)
+            safeDestroy(bodyVelocity)
+            bodyGyro,bodyVelocity=nil,nil
+        else
+            flying=true
+            flyBtn.Text="Fly: ON"
+            bodyGyro=Instance.new("BodyGyro",hrp)
+            bodyGyro.MaxTorque=Vector3.new(9e5,9e5,9e5)
+            bodyGyro.P=12000
+            bodyGyro.D=1000
+            bodyVelocity=Instance.new("BodyVelocity",hrp)
+            bodyVelocity.MaxForce=Vector3.new(9e5,9e5,9e5)
+            bodyVelocity.Velocity=Vector3.new(0,0,0)
+            flyConnection=RunService.RenderStepped:Connect(function()
+                if not flying then return end
+                local cam=workspace.CurrentCamera
+                local moveVec=Vector3.new()
+                if UserInputService:IsKeyDown(Enum.KeyCode.W)then moveVec+=cam.CFrame.LookVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.S)then moveVec-=cam.CFrame.LookVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.A)then moveVec-=cam.CFrame.RightVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.D)then moveVec+=cam.CFrame.RightVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.Space)then moveVec+=Vector3.new(0,1,0)end
+                if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)then moveVec-=Vector3.new(0,1,0)end
+                if moveVec.Magnitude>0 then moveVec=moveVec.Unit*flySpeed end
+                bodyVelocity.Velocity=moveVec
+                bodyGyro.CFrame=CFrame.new(hrp.Position,hrp.Position+cam.CFrame.LookVector)
+            end)
+        end
+    end)
+
+    noclipBtn.MouseButton1Click:Connect(function()
+        if noclipEnabled then
+            noclipEnabled=false
+            if noclipConnection then noclipConnection:Disconnect()noclipConnection=nil end
+            noclipBtn.Text="Noclip: OFF"
+            noclipBtn.BackgroundColor3=Color3.fromRGB(0,120,255)
+        else
+            noclipEnabled=true
+            noclipBtn.Text="Noclip: ON"
+            noclipBtn.BackgroundColor3=Color3.fromRGB(0,255,100)
+            noclipConnection=RunService.Stepped:Connect(function()
+                if noclipEnabled then
+                    local char=LocalPlayer.Character
+                    if char then
+                        for _,part in pairs(char:GetDescendants())do
+                            if part:IsA("BasePart")then
+                                part.CanCollide=false
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+    end)
+
+    local tpFrame=Instance.new("Frame",screenGui)
+    tpFrame.Size=UDim2.new(0,320,0,340)
+    tpFrame.Position=UDim2.new(0.5,-460,0.5,-180)
+    tpFrame.BackgroundColor3=Color3.fromRGB(20,24,49)
+    tpFrame.Visible=false
+    tpFrame.Active,tpFrame.Draggable=true,true
+    Instance.new("UICorner",tpFrame).CornerRadius=UDim.new(0,12)
+
+    local tpTitle=Instance.new("TextLabel",tpFrame)
+    tpTitle.Size=UDim2.new(1,0,0,40)
+    tpTitle.BackgroundTransparency=1
+    tpTitle.TextColor3=Color3.new(1,1,1)
+    tpTitle.Font=Enum.Font.GothamBold
+    tpTitle.TextSize=24
+    tpTitle.Text="Teleport to Player"
+
+    local tpCloseBtn=Instance.new("TextButton",tpFrame)
+    tpCloseBtn.Size=UDim2.new(0,40,0,40)
+    tpCloseBtn.Position=UDim2.new(1,-50,0,0)
+    tpCloseBtn.BackgroundColor3=Color3.fromRGB(0,120,255)
+    tpCloseBtn.TextColor3=Color3.new(1,1,1)
+    tpCloseBtn.Text="X"
+    tpCloseBtn.Font=Enum.Font.GothamBold
+    tpCloseBtn.TextSize=26
+    Instance.new("UICorner",tpCloseBtn).CornerRadius=UDim.new(0,10)
+    tpCloseBtn.MouseButton1Click:Connect(function()tpFrame.Visible=false end)
+
+    local tpList=Instance.new("ScrollingFrame",tpFrame)
+    tpList.Size=UDim2.new(1,-20,1,-50)
+    tpList.Position=UDim2.new(0,10,0,45)
+    tpList.BackgroundColor3=Color3.fromRGB(40,70,120)
+    tpList.ScrollBarThickness=8
+
+    local tpListLayout=Instance.new("UIListLayout",tpList)
+    tpListLayout.SortOrder=Enum.SortOrder.LayoutOrder
+    tpListLayout.Padding=UDim.new(0,5)
+
+    local function clearList(list)
+        for _,v in pairs(list:GetChildren())do
+            if v:IsA("TextButton")then safeDestroy(v)end
+        end
+    end
+
+    local function populateTeleportList()
+        clearList(tpList)
+        for _,p in pairs(Players:GetPlayers())do
+            if p~=LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart")then
+                local targetHRP=p.Character.HumanoidRootPart
+                local btn=Instance.new("TextButton",tpList)
+                btn.Size=UDim2.new(1,0,0,30)
+                btn.BackgroundColor3=Color3.fromRGB(0,120,255)
+                btn.TextColor3=Color3.new(1,1,1)
+                btn.Font=Enum.Font.GothamBold
+                btn.TextSize=18
+                btn.Text=p.Name
+                Instance.new("UICorner",btn).CornerRadius=UDim.new(0,8)
+                btn.MouseButton1Click:Connect(function()
+                    local char=LocalPlayer.Character
+                    if char then
+                        local hrp=char:FindFirstChild("HumanoidRootPart")
+                        if hrp then hrp.CFrame=targetHRP.CFrame*CFrame.new(0,5,0)end
+                    end
+                    tpFrame.Visible=false
+                end)
+                btn.Parent=tpList
+            end
+        end
+        tpList.CanvasSize=UDim2.new(0,0,0,tpListLayout.AbsoluteContentSize.Y+10)
+    end
+    tpBtn.MouseButton1Click:Connect(function()
+        tpFrame.Visible=not tpFrame.Visible
+        if tpFrame.Visible then populateTeleportList()end
+    end)
+
+    local spinFrame=Instance.new("Frame",screenGui)
+    spinFrame.Size=UDim2.new(0,320,0,340)
+    spinFrame.Position=UDim2.new(0.5,120,0.5,-180)
+    spinFrame.BackgroundColor3=Color3.fromRGB(20,24,49)
+    spinFrame.Visible=false
+    spinFrame.Active,spinFrame.Draggable=true,true
+    Instance.new("UICorner",spinFrame).CornerRadius=UDim.new(0,12)
+
+    local spinTitle=Instance.new("TextLabel",spinFrame)
+    spinTitle.Size=UDim2.new(1,0,0,40)
+    spinTitle.BackgroundTransparency=1
+    spinTitle.TextColor3=Color3.new(1,1,1)
+    spinTitle.Font=Enum.Font.GothamBold
+    spinTitle.TextSize=24
+    spinTitle.Text="Spin Around Player"
+
+    local spinCloseBtn=Instance.new("TextButton",spinFrame)
+    spinCloseBtn.Size=UDim2.new(0,40,0,40)
+    spinCloseBtn.Position=UDim2.new(1,-50,0,0)
+    spinCloseBtn.BackgroundColor3=Color3.fromRGB(0,120,255)
+    spinCloseBtn.TextColor3=Color3.new(1,1,1)
+    spinCloseBtn.Text="X"
+    spinCloseBtn.Font=Enum.Font.GothamBold
+    spinCloseBtn.TextSize=26
+    Instance.new("UICorner",spinCloseBtn).CornerRadius=UDim.new(0,10)
+    spinCloseBtn.MouseButton1Click:Connect(function()spinFrame.Visible=false end)
+
+    local spinList=Instance.new("ScrollingFrame",spinFrame)
+    spinList.Size=UDim2.new(1,-20,1,-50)
+    spinList.Position=UDim2.new(0,10,0,45)
+    spinList.BackgroundColor3=Color3.fromRGB(40,70,120)
+    spinList.ScrollBarThickness=8
+
+    local spinListLayout=Instance.new("UIListLayout",spinList)
+    spinListLayout.SortOrder=Enum.SortOrder.LayoutOrder
+    spinListLayout.Padding=UDim.new(0,5)
+
+    local function populateSpinList()
+        clearList(spinList)
+        for _,p in pairs(Players:GetPlayers())do
+            if p~=LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart")then
+                local targetHRP=p.Character.HumanoidRootPart
+                local btn=Instance.new("TextButton",spinList)
+                btn.Size=UDim2.new(1,0,0,30)
+                btn.BackgroundColor3=Color3.fromRGB(0,120,255)
+                btn.TextColor3=Color3.new(1,1,1)
+                btn.Font=Enum.Font.GothamBold
+                btn.TextSize=18
+                btn.Text=p.Name
+                Instance.new("UICorner",btn).CornerRadius=UDim.new(0,8)
+                btn.MouseButton1Click:Connect(function()
+                    local char=LocalPlayer.Character
+                    if char then
+                        local hrp=char:FindFirstChild("HumanoidRootPart")
+                        if hrp then
+                            if rotateConnection then rotateConnection:Disconnect()end
+                            local radius=5
+                            local angle=0
+                            rotateConnection=RunService.RenderStepped:Connect(function(dt)
+                                angle=(angle+rotationSpeed*dt)%(2*math.pi)
+                                local offset=Vector3.new(math.cos(angle)*radius,0,math.sin(angle)*radius)
+                                hrp.CFrame=CFrame.new(targetHRP.Position+offset,targetHRP.Position)
+                            end)
+                            spinFrame.Visible=false
+                        end
+                    end
+                end)
+                btn.Parent=spinList
+            end
+        end
+        spinList.CanvasSize=UDim2.new(0,0,0,spinListLayout.AbsoluteContentSize.Y+10)
+    end
+    spinBtn.MouseButton1Click:Connect(function()
+        spinFrame.Visible=not spinFrame.Visible
+        if spinFrame.Visible then populateSpinList()end
+    end)
+
+    stopSpinBtn.MouseButton1Click:Connect(function()
+        if rotateConnection then rotateConnection:Disconnect()rotateConnection=nil end
+    end)
+end
+
+task.spawn(function()while task.wait(0.5)do if espEnabled then pcall(updateESP)end end end)
+task.spawn(function()while task.wait(1)do if espEnabled then pcall(updateGunESP)end end end)
+for _,player in pairs(Players:GetPlayers())do monitorPlayerTools(player)end
+Players.PlayerAdded:Connect(monitorPlayerTools)
+createGui()
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.8)
+    collectedCandies={}
+    autoCandyEnabled=false
+    candyCache={}
+    lastCacheUpdate=0
+    if not PlayerGui:FindFirstChild("Def1x")then createGui()end
+end)
+
+print("✅ СКРИПТ ИСПРАВЛЕН И РАБОТАЕТ!")
